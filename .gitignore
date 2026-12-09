@@ -9,6 +9,7 @@
 # Downloaded databases are published as release assets, never committed
 *.mmdb
 *.mmdb.gz
+world-bank-indicators.csv
 
 # Editors and OS
 .idea/
