@@ -1,0 +1,66 @@
+name: world-bank
+
+# Publishes the World Bank population and internet user indicators (CC BY 4.0) as an immutable GitHub release named
+# after the date the World Bank last updated them (e.g. world-bank-2025-07-01). TorMap uses them to compare countries
+# by size. Runs monthly; a run does nothing while the World Bank has no newer data than the latest release.
+on:
+  schedule:
+    - cron: '41 6 3 * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: world-bank
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and upload its assets
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Download, check and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          updated="$(python3 -I scripts/world_bank.py "$work/world-bank-indicators.csv")"
+          if [[ ! "$updated" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+            echo "::error::Invalid update date '$updated'"
+            exit 1
+          fi
+          release="world-bank-$updated"
+          if gh release view "$release" >/dev/null 2>&1; then
+            echo "Release $release already exists, nothing to do."
+            exit 0
+          fi
+
+          cd "$work"
+          sha256sum world-bank-indicators.csv > SHA256SUMS
+          cat SHA256SUMS
+          echo "$(wc -l < world-bank-indicators.csv) lines, $(cut -d, -f1 world-bank-indicators.csv | sort -u | wc -l) countries"
+
+          notes="$(cat <<NOTES
+          World Bank indicators as of $updated, per ISO 3166-1 alpha-2 country and year since 2007:
+
+          - \`population\`: [Population, total (SP.POP.TOTL)](https://data.worldbank.org/indicator/SP.POP.TOTL)
+          - \`internet_users_percent\`: [Individuals using the Internet, % of population (IT.NET.USER.ZS)](https://data.worldbank.org/indicator/IT.NET.USER.ZS)
+
+          Source: [World Bank Open Data](https://data.worldbank.org), licensed under [CC BY 4.0](https://datacatalog.worldbank.org/public-licenses).
+
+          SHA-256:
+          \`\`\`
+          $(cat SHA256SUMS)
+          \`\`\`
+          NOTES
+          )"
+          # Not marked as latest, so the latest release stays the newest DB-IP month
+          gh release create "$release" world-bank-indicators.csv SHA256SUMS \
+            --title "World Bank indicators $updated" --notes "$notes" --latest=false
