@@ -16,9 +16,11 @@ Usage: world_bank.py <output.csv> [--from-dir <dir with country.json and <indica
 """
 
 import csv
+import datetime
 import json
 import re
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -36,12 +38,18 @@ def fetch(path, from_dir):
         return json.loads((Path(from_dir) / path).read_text())
     url = {
         "country.json": f"{API}/country?format=json&per_page=1000",
-        **{f"{code}.json": f"{API}/country/all/indicator/{code}?format=json&per_page=30000&date={FIRST_YEAR}:2100"
+        # The API answers 400 Bad Request for years after the current one
+        **{f"{code}.json": f"{API}/country/all/indicator/{code}?format=json&per_page=20000"
+                           f"&date={FIRST_YEAR}:{datetime.date.today().year}"
            for code in INDICATORS},
     }[path]
     request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "TorMap data release"})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        body = response.read(MAX_RESPONSE_BYTES + 1)
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            body = response.read(MAX_RESPONSE_BYTES + 1)
+    except urllib.error.HTTPError as error:
+        # The API explains errors in the body, e.g. an invalid parameter
+        raise SystemExit(f"{url} answered {error.code}: {error.read(2000).decode(errors='replace')}")
     if len(body) > MAX_RESPONSE_BYTES:
         raise SystemExit(f"{url} is larger than {MAX_RESPONSE_BYTES} bytes")
     return json.loads(body)
